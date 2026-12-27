@@ -1,0 +1,138 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Lane 4 – Web app (AI reads a task)\nThe Streamlit web app sends `{ text, chat_id }` here. The AI turns it into tasks (name, deadline, category, course, effort) and n8n sends the JSON back. **The web app saves the tasks itself.**",
+        "height": 420,
+        "width": 1180,
+        "color": 3
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        1760
+      ],
+      "id": "ef7d88d4-298a-40fe-88fd-b1997267ed37",
+      "name": "Note lane 4"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "azira-parse",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1900
+      ],
+      "id": "5b6a0f3a-a405-43d9-ab90-d3c7072fb670",
+      "name": "Web app webhook",
+      "webhookId": "9f8ccd0b-1435-4d77-9b03-092b2ed021b9"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You read task messages for AZIRA, a task assistant for university students. Turn the message into JSON.\n\nNow: {{ $now.setZone('Asia/Jakarta').toFormat('cccc, yyyy-MM-dd HH:mm') }} (Asia/Jakarta)\nMessage: {{ $json.body.text }}\n\nReturn ONLY one JSON object and nothing else, in this shape:\n{\"tasks\": [{\"task\": \"...\", \"due_date\": \"yyyy-MM-dd HH:mm or empty\", \"category\": \"Kuliah | Proyek Pribadi | Harian | Organisasi\", \"course\": \"...\", \"effort\": \"small | medium | large\", \"guessed\": [\"time\", \"category\", \"effort\"]}], \"question\": \"\"}\n\nRules:\n- One object per task. One message can contain several tasks.\n- task: only the task name, without the deadline words. Keep the user's wording.\n- due_date: absolute date and time calculated from \"Now\". \"besok\" = tomorrow, \"lusa\" = the day after tomorrow, a weekday name = the next upcoming one. Date without time: use 23:59 and put \"time\" in guessed. No deadline: empty string.\n- category: Kuliah (assignments, quizzes, reports, exams), Proyek Pribadi (coding, portfolio, side projects), Harian (chores, shopping, errands, appointments), Organisasi (student organization, committee, events). Put \"category\" in guessed if the user did not say it.\n- course: the course name if mentioned (only for Kuliah), otherwise empty.\n- effort: small (quiz, exercise, chore), medium (normal assignment), large (project, app, paper, presentation). Put \"effort\" in guessed if the user did not say it.\n- guessed: only the fields you guessed; an empty list if none.\n- If the message is not about tasks or is too unclear, return no tasks and one short question in the user's language, for example: {\"tasks\": [], \"question\": \"Tugas apa yang deadline-nya besok?\"}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        240,
+        1900
+      ],
+      "id": "69999849-70cb-493a-a567-2ee41b86aff8",
+      "name": "AI Reader (web)",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        2090
+      ],
+      "id": "13dbda1b-3afe-443d-88b3-27893a2f9b33",
+      "name": "Gemini (web)"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Reads the AI's answer as JSON and cleans it, so the web app always gets the same shape.\nconst raw = String($input.first().json.text ?? '').trim();\nlet data = null;\ntry {\n  data = JSON.parse(raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```\\s*$/, ''));\n} catch (e) {\n  const m = raw.match(/\\{[\\s\\S]*\\}/);   // AI added extra text: take the JSON part\n  try { data = m ? JSON.parse(m[0]) : null; } catch (e2) { data = null; }\n}\nif (!data) {\n  return [{ json: { tasks: [], question: '', error: raw\n    ? 'AI membalas dengan format yang tidak dikenali. Coba tulis ulang ya.'\n    : 'AI sedang sibuk (mungkin kuota habis). Coba lagi sebentar ya.' } }];\n}\nconst EFFORTS = ['small', 'medium', 'large'];\nconst tasks = (Array.isArray(data.tasks) ? data.tasks : [])\n  .filter(t => t && String(t.task || '').trim())\n  .map(t => ({\n    task: String(t.task).trim(),\n    due_date: /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$/.test(String(t.due_date || '').trim()) ? String(t.due_date).trim() : '',\n    category: String(t.category || '').trim(),\n    course: String(t.course || '').trim(),\n    effort: EFFORTS.includes(t.effort) ? t.effort : 'medium',\n    guessed: Array.isArray(t.guessed) ? t.guessed : [],\n  }));\nreturn [{ json: { tasks, question: String(data.question || '') } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        1900
+      ],
+      "id": "81a1dc1f-5282-4cf6-9da6-d5910162b8f1",
+      "name": "Clean AI JSON"
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        1900
+      ],
+      "id": "d1586c78-6add-42e0-ad5f-3e66a372beba",
+      "name": "Reply to web app"
+    }
+  ],
+  "connections": {
+    "Web app webhook": {
+      "main": [
+        [
+          {
+            "node": "AI Reader (web)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (web)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Reader (web)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Reader (web)": {
+      "main": [
+        [
+          {
+            "node": "Clean AI JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean AI JSON": {
+      "main": [
+        [
+          {
+            "node": "Reply to web app",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
