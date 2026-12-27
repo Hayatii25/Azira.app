@@ -1,0 +1,1401 @@
+{
+  "name": "AZIRA Assistant AI v4",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "b42dc3c4-c362-4550-863f-1d89a0c511c1",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        64,
+        304
+      ],
+      "webhookId": "f2c2d29f-7b53-4d2c-9ccc-aa8f9d60f4f1",
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendChatAction",
+        "chatId": "={{ $json.message.chat.id }}"
+      },
+      "id": "0590a49a-bb12-4b14-8fbf-7bf910413c21",
+      "name": "Typing indicator",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        256,
+        304
+      ],
+      "webhookId": "b51ee0ce-ecfd-40ec-a593-a3923db81ada",
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "options": {}
+      },
+      "id": "f9dea7ad-93b3-49e5-8a39-c356ccf46e79",
+      "name": "Read tasks",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        464,
+        304
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- Helpers (the same block sits at the top of every Code node) ----\nconst TZ = 'Asia/Jakarta';\nconst now = DateTime.now().setZone(TZ);\n\n// Escape text so Telegram HTML mode never breaks on & < > in task names\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\n// Read a date however Google Sheets stored it (text, sheet date, or serial number)\nfunction parseDate(v) {\n  if (v === null || v === undefined || v === '') return null;\n  if (typeof v === 'number') {\n    return DateTime.fromMillis(Math.round((v - 25569) * 86400000), { zone: 'UTC' })\n      .setZone(TZ, { keepLocalTime: true });\n  }\n  const s = String(v).trim();\n  const formats = ['yyyy-MM-dd HH:mm', 'yyyy-MM-dd HH:mm:ss', 'yyyy-MM-dd H:mm', 'd/M/yyyy H:mm:ss', 'd/M/yyyy H:mm', 'M/d/yyyy H:mm:ss'];\n  for (const f of formats) {\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d;\n  }\n  for (const f of ['yyyy-MM-dd', 'd/M/yyyy']) { // date only -> end of day\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d.set({ hour: 23, minute: 59 });\n  }\n  const iso = DateTime.fromISO(s, { zone: TZ });\n  return iso.isValid ? iso : null;\n}\n\n// Categories: the 4 the AI can choose, plus \"Lainnya\" for old rows without one\nconst CATEGORIES = ['Kuliah', 'Proyek Pribadi', 'Harian', 'Organisasi', 'Lainnya'];\nconst CAT_EMOJI = { 'Kuliah': '📚', 'Proyek Pribadi': '💻', 'Harian': '🏠', 'Organisasi': '🤝', 'Lainnya': '📌' };\nfunction toCategory(value, course) {\n  const v = String(value ?? '').trim().toLowerCase();\n  if (/kuliah|school|akademik|college|class/.test(v)) return 'Kuliah';\n  if (/proyek|project|pribadi|personal/.test(v)) return 'Proyek Pribadi';\n  if (/harian|daily|rumah|home|sehari/.test(v)) return 'Harian';\n  if (/organisasi|organization|org|hima|ukm|bem|panitia/.test(v)) return 'Organisasi';\n  return String(course ?? '').trim() ? 'Kuliah' : 'Lainnya'; // old rows: a course means it's school work\n}\n// A date cell -> \"yyyy-MM-dd\" (or '' if empty)\nfunction dayOf(v) {\n  const d = parseDate(v);\n  return d ? d.toFormat('yyyy-MM-dd') : '';\n}\n\n// One sheet row -> one clean task object\nfunction toTask(r) {\n  return {\n    id: String(r['Task ID'] ?? '').trim(),\n    name: String(r['Task'] ?? '').trim(),\n    chatId: String(r['Chat ID'] ?? '').trim(),\n    status: String(r['Status'] ?? '').trim(),\n    course: String(r['Course'] ?? '').trim(),\n    effort: String(r['Effort'] ?? '').trim().toLowerCase(),\n    due: parseDate(r['Due Dates']),\n    dueRaw: String(r['Due Dates'] ?? '').trim(),\n    completedAt: parseDate(r['Completed At']),\n    category: toCategory(r['Category'], r['Course']),\n    plannedOn: dayOf(r['Planned On']),\n    reminded: String(r['Reminded'] ?? '').trim(),\n  };\n}\n\nconst fmtDue = (t) => t.due ? t.due.setLocale('id').toFormat('ccc, d LLL HH:mm')\n  : (t.dueRaw ? esc(t.dueRaw) : 'tanpa deadline');\nconst byDue = (a, b) => (a.due ? a.due.toMillis() : Infinity) - (b.due ? b.due.toMillis() : Infinity);\nconst doneCmd = (t) => /^[a-z0-9_]+$/i.test(t.id) ? `/done_${t.id.toLowerCase()}` : '';\n\n// Crunch week: 3+ deadlines inside any 3-day window in the next 7 days\nfunction findCrunch(tasks) {\n  const soon = tasks.filter(t => t.due && t.due >= now && t.due <= now.plus({ days: 7 })).sort(byDue);\n  let best = [];\n  for (const t of soon) {\n    const start = t.due.startOf('day');\n    const group = soon.filter(x => x.due >= start && x.due < start.plus({ days: 3 }));\n    if (group.length > best.length) best = group;\n  }\n  if (best.length < 3) return null;\n  const day = (d) => d.setLocale('id').toFormat('ccc d LLL');\n  return {\n    count: best.length,\n    text: `⚠️ Minggu padat: ${best.length} deadline antara ${day(best[0].due)} – ${day(best[best.length - 1].due)}. Cicil dari sekarang ya.`,\n    plain: `${best.length} deadlines between ${best[0].due.toFormat('yyyy-MM-dd')} and ${best[best.length - 1].due.toFormat('yyyy-MM-dd')}: ${best.map(t => t.name).join(', ')}`,\n  };\n}\n\n// Summary of finished tasks, used by the AI for history-based advice\nfunction historyLines(tasks) {\n  const done = tasks.filter(t => t.status === 'Completed');\n  if (!done.length) return 'No finished tasks yet.';\n  const timed = done.filter(t => t.due && t.completedAt);\n  const byCourse = {};\n  for (const t of timed) {\n    const c = t.course || 'no course';\n    byCourse[c] = byCourse[c] || { done: 0, late: 0 };\n    byCourse[c].done++;\n    if (t.completedAt > t.due) byCourse[c].late++;\n  }\n  const late = timed.filter(t => t.completedAt > t.due).length;\n  const lines = [`Finished ${done.length} tasks (${timed.length} with timing data, ${late} finished after the deadline).`];\n  for (const [c, v] of Object.entries(byCourse)) lines.push(`- ${c}: ${v.late} of ${v.done} finished late`);\n  return lines.join('\\n');\n}\n\n// Today's plan rule = \"latest start time\": deadline minus the time the task needs\n// (large = 2 days, medium = 1 day, small = 0). Overdue tasks always come first.\n// Only tasks due within 7 days are considered. Returns max 3 tasks.\nconst NEED_HOURS = { large: 48, medium: 24, small: 0 };\nfunction pickPlan(pending) {\n  const soon = pending.filter(t => t.due && t.due <= now.plus({ days: 7 }));\n  const latestStart = (t) => t.due < now\n    ? -1e15 + t.due.toMillis()\n    : t.due.minus({ hours: NEED_HOURS[t.effort] ?? 24 }).toMillis();\n  return [...soon].sort((a, b) => latestStart(a) - latestStart(b)).slice(0, 3);\n}\n// ---- End of helpers ----\n\n// HANDLE MESSAGE\n// Reads the Telegram message + this user's tasks, then decides the route:\n//   reply   -> answer is ready, just send it (welcome, help, /list, unknown command, stickers)\n//   done    -> mark a task Completed, then send the reward message\n//   advisor -> ask the AI Advisor (/prioritas, /portfolio)\n//   agent   -> normal chat goes to the AI Agent (add tasks, questions, off-topic)\n//   plan    -> /hariini with no plan yet: save today's new plan (Planned On), then send it\n\nconst msg = $('Telegram Trigger').first().json.message || {};\nconst chatId = String(msg.chat?.id ?? '');\nconst text = String(msg.text ?? '').trim();\nconst rows = $input.all().map(i => i.json);\nconst out = (route, extra) => [{ json: { chatId, route, reply: '', ...extra } }];\nconst today = now.toFormat('yyyy-MM-dd');\nconst pick = (list) => list[Math.floor(Math.random() * list.length)];\n\nconst NAME = '<b>AZIRA</b> — <i>Asisten Zero-telat: Ingatkan, Rencanakan, Apresiasi</i>';\nconst WELCOME = [\n  '👋 <b>Halo, selamat datang di AZIRA!</b>',\n  '<i>Asisten Zero-telat: Ingatkan, Rencanakan, Apresiasi</i>',\n  '',\n  'Aku bantu kamu mengatur tugas kuliah dan kegiatan lain:',\n  '📝 <b>Catat</b> tugas cukup dengan chat biasa',\n  '⏰ <b>Ingatkan</b> H-2 dan H-1 sebelum deadline',\n  '🎯 <b>Rencanakan</b> 3 tugas setiap pagi (lihat kapan saja: /hariini)',\n  '🎉 <b>Apresiasi</b> setiap tugas yang selesai',\n  '',\n  '<b>Coba sekarang!</b> Kirim pesan seperti ini:',\n  '<i>Catat tugas basdat deadline jumat jam 8 malam</i>',\n  '',\n  'Bisa juga beberapa tugas sekaligus:',\n  '<i>Catat: kuis jarkom jumat, push proyek ke github sabtu, beli galon besok</i>',\n  '',\n  'Ketik /help kapan saja untuk melihat semua perintah.',\n].join('\\n');\nconst HELP = [\n  `📚 ${NAME}`,\n  '',\n  'Tulis biasa aja, contoh:',\n  '• <i>Catat tugas basdat, deadline rabu jam 10 malam, tugas besar</i>',\n  '• <i>Tugas apa aja minggu ini?</i>',\n  '• <i>Aku udah selesai kuis jarkom</i>',\n  '',\n  '/hariini — 3 tugas rencana hari ini + progres',\n  '/list — semua tugas yang belum selesai',\n  '/list kuliah · /list pribadi · /list harian · /list organisasi',\n  '/prioritas — mana yang dikerjakan duluan',\n  '/portfolio — tugas yang layak masuk portfolio',\n  '/help — bantuan ini',\n  '',\n  'Kategori: 📚 Kuliah · 💻 Proyek Pribadi · 🏠 Harian · 🤝 Organisasi',\n].join('\\n');\n\n// 1. Google Sheets failed\nif (rows[0]?.error) return out('reply', { reply: '⚠️ Google Sheets lagi sibuk. Coba lagi sebentar ya.' });\n\n// 2. This user's tasks\nconst mine = rows.map(toTask).filter(t => t.chatId === chatId && t.name);\nconst isNewUser = mine.length === 0;\nconst pending = mine.filter(t => t.status === 'Pending').sort(byDue);\nconst finished = mine.filter(t => t.status === 'Completed');\nconst crunch = findCrunch(pending);\n\n// 3. Not text (sticker, photo, voice note)\nif (!text) return out('reply', { reply: '🙈 Maaf, AZIRA cuma bisa baca <b>pesan teks</b>.\\n\\n' + HELP });\n\n// 4. Commands\nconst words = text.split(/\\s+/);\nconst cmd = text.startsWith('/') ? words[0].toLowerCase().replace(/@\\w+$/, '') : '';\n\nif (cmd === '/start') return out('reply', { reply: isNewUser ? WELCOME : `👋 Halo lagi!\\n\\n${HELP}` });\nif (cmd === '/help') return out('reply', { reply: HELP });\n\nif (cmd === '/list' || cmd === '/done') {\n  // optional filter: \"/list kuliah\"\n  const arg = words.slice(1).join(' ');\n  const filter = arg ? toCategory(arg, '') : '';\n  const unknownFilter = arg && filter === 'Lainnya' && !/lain/i.test(arg);\n  const shown = pending.filter(t => !filter || unknownFilter || t.category === filter);\n\n  if (!shown.length) {\n    return out('reply', { reply: filter && !unknownFilter\n      ? `${CAT_EMOJI[filter]} Tidak ada tugas pending di kategori <b>${filter}</b>.`\n      : '🎉 Tidak ada tugas pending.\\n\\nTambah tugas dengan chat biasa, misal:\\n<i>Catat tugas basdat deadline jumat jam 8 malam</i>' });\n  }\n\n  let n = 0;\n  const groups = CATEGORIES.map(cat => {\n    const list = shown.filter(t => t.category === cat).slice(0, 25);\n    if (!list.length) return '';\n    const lines = list.map(t => {\n      n++;\n      const h = t.due ? t.due.diff(now, 'hours').hours : null;\n      const flag = h === null ? '📌' : h < 0 ? '🔴' : h <= 24 ? '🟠' : h <= 72 ? '🟡' : '🟢';\n      const meta = [t.course, t.effort].filter(Boolean).map(esc).join(' · ');\n      return `${n}. ${flag} <b>${esc(t.name)}</b>${meta ? ` <i>(${meta})</i>` : ''}\\n     📅 ${fmtDue(t)}\\n     ✅ ${doneCmd(t)}`;\n    });\n    return `${CAT_EMOJI[cat]} <b>${cat}</b>\\n\\n${lines.join('\\n\\n')}`;\n  }).filter(Boolean);\n\n  const title = filter && !unknownFilter ? `Tugas ${filter}` : 'Tugas pending';\n  const reply = (unknownFilter ? `🤔 Kategori \"${esc(arg)}\" tidak dikenal, jadi semua tugas ditampilkan.\\n\\n` : '') +\n    (crunch && !filter ? crunch.text + '\\n\\n' : '') +\n    `📋 <b>${title} (${shown.length})</b>\\n\\n${groups.join('\\n\\n──────────\\n\\n')}\\n\\n` +\n    '<i>🔴 lewat · 🟠 &lt;24 jam · 🟡 &lt;3 hari · 🟢 santai\\nTap ✅ /done_… kalau sudah selesai</i>';\n  return out('reply', { reply });\n}\n\nif (cmd === '/hariini' || cmd === '/today' || cmd === '/rencana') {\n  const dayName = now.setLocale('id').toFormat('cccc, d LLL');\n  let plan = mine.filter(t => t.plannedOn === today).sort(byDue);\n  let isNew = false;\n  if (!plan.length) {\n    plan = pickPlan(pending);   // same rule as the morning plan\n    isNew = true;\n    if (!plan.length) return out('reply', { reply: '🎉 Tidak ada tugas dengan deadline 7 hari ke depan, jadi tidak ada yang perlu direncanakan hari ini.\\n\\nLihat semua tugas: /list' });\n  }\n  const doneCount = plan.filter(t => t.status === 'Completed').length;\n  const lines = plan.map((t, i) => t.status === 'Completed'\n    ? `${i + 1}. ✅ <s>${esc(t.name)}</s>`\n    : `${i + 1}. ⬜ ${CAT_EMOJI[t.category]} <b>${esc(t.name)}</b>\\n     📅 ${fmtDue(t)} · ✅ ${doneCmd(t)}`);\n  const left = plan.length - doneCount;\n  const reply = (isNew ? '📝 <b>Rencana baru dibuat untuk hari ini</b>\\n<i>Dipilih dari tugas yang paling mendesak (deadline dikurangi waktu pengerjaan).</i>\\n\\n' : '') +\n    `🎯 <b>Rencana hari ini</b> (${dayName})\\n${'▓'.repeat(doneCount)}${'░'.repeat(left)} <b>${doneCount}/${plan.length} selesai</b>\\n\\n` +\n    lines.join('\\n\\n') + '\\n\\n' +\n    (left === 0 ? '🏆 <b>Semua rencana hari ini selesai!</b> Lihat tugas lain di /list'\n                : `Tinggal <b>${left}</b> lagi untuk 🏆!`);\n  if (!isNew) return out('reply', { reply });\n  // new plan: one item per task, so \"Save today's plan\" can write Planned On for each\n  return plan.map(t => ({ json: { chatId, route: 'plan', reply, taskId: t.id, plannedOn: today } }));\n}\n\nif (cmd.startsWith('/done_')) {\n  const id = cmd.slice('/done_'.length);\n  const t = mine.find(x => x.id.toLowerCase() === id);\n  if (!t) return out('reply', { reply: '🤔 Tugas itu tidak ditemukan. Cek /list ya.' });\n  if (t.status === 'Completed') return out('reply', { reply: `👍 <b>${esc(t.name)}</b> sudah selesai sebelumnya.` });\n\n  // --- Reward ---\n  const parts = [`✅ <b>${pick(['Mantap!', 'Kerja bagus!', 'Satu beban berkurang!', 'Keren, lanjutkan!', 'Yes, selesai!'])}</b> ${pick(['🎉', '💪', '🙌', '✨', '😎'])}`,\n    `<b>${esc(t.name)}</b> ditandai selesai.`];\n\n  // a) timing\n  if (t.due && now < t.due) {\n    const days = Math.floor(t.due.diff(now, 'days').days);\n    parts.push(days >= 1 ? `🚀 Selesai <b>${days} hari</b> sebelum deadline!` : '⏱️ Tepat waktu!');\n  } else if (t.due) {\n    parts.push('👍 Sedikit lewat deadline, tapi tetap selesai. Itu yang penting!');\n  }\n\n  // b) today's plan (the 3 tasks from the morning plan)\n  const planned = mine.filter(x => x.plannedOn === today);\n  if (t.plannedOn === today && planned.length) {\n    const doneCount = planned.filter(x => x.status === 'Completed').length + 1;\n    const left = planned.filter(x => x.status !== 'Completed' && x.id !== t.id);\n    parts.push(doneCount >= planned.length\n      ? `\\n🏆 <b>LUAR BIASA! Semua rencana hari ini selesai (${doneCount}/${planned.length})!</b> 🎉🎉`\n      : `\\n🎯 Rencana hari ini: <b>${doneCount}/${planned.length} selesai!</b> Sisa: ${left.map(x => `<i>${esc(x.name)}</i>`).join(', ')} · /hariini`);\n  }\n\n  // c) streak: days in a row with at least one finished task, ending today\n  const doneDays = new Set(finished.filter(x => x.completedAt).map(x => x.completedAt.toFormat('yyyy-MM-dd')));\n  doneDays.add(today);\n  let streak = 0;\n  while (doneDays.has(now.minus({ days: streak }).toFormat('yyyy-MM-dd'))) streak++;\n  if (streak >= 2) parts.push(`🔥 Streak <b>${streak} hari</b> berturut-turut menyelesaikan tugas!`);\n\n  // d) what's left\n  const rest = pending.filter(x => x.id !== t.id);\n  parts.push(rest.length\n    ? `\\n📋 Sisa ${rest.length} tugas · berikutnya: <b>${esc(rest[0].name)}</b> (${fmtDue(rest[0])})`\n    : '\\n🎉 Semua tugas beres! Waktunya istirahat.');\n\n  return out('done', { taskId: t.id, completedAt: now.toFormat('yyyy-MM-dd HH:mm'), reply: parts.join('\\n') });\n}\n\nconst LANG = 'Write in Indonesian if most task names are Indonesian, otherwise in English. Plain text only: no Markdown, no asterisks, no HTML. Emojis are fine. Use the task names exactly as written.';\nconst line = (t) => `${t.name} | category: ${t.category} | course: ${t.course || '-'} | effort: ${t.effort || 'unknown'} | due: ${t.due ? t.due.toFormat('ccc yyyy-MM-dd HH:mm') : 'none'}`;\n\nif (cmd === '/prioritas' || cmd === '/priority') {\n  if (!pending.length) return out('reply', { reply: '🎉 Tidak ada tugas pending — santai dulu!' });\n  const prompt = `You are AZIRA, a study planner for a university student. Decide which pending tasks to work on first.\nNow: ${now.toFormat('cccc yyyy-MM-dd HH:mm')} (Asia/Jakarta)\n\nPending tasks:\n${pending.slice(0, 20).map(line).join('\\n')}\n\nCrunch warning: ${crunch ? crunch.plain : 'none'}\n\nHistory of finished tasks:\n${historyLines(mine)}\n\nHow to decide: overdue and due-within-24-hours first. A large task due in a few days can come before a small task due tomorrow. If history shows a course is often finished late, put it earlier and say so. If there is a crunch, say what to start today.\n\nStart with \"🎯 Urutan kerja\" (or \"🎯 Work order\"), then a numbered list of max 5 tasks as \"task name — one short reason\", then max one line of advice. Under 120 words. ${LANG}`;\n  return out('advisor', { prompt });\n}\n\nif (cmd === '/portfolio') {\n  if (!finished.length) return out('reply', { reply: '💼 Belum ada tugas selesai. Tandai tugas selesai dulu, nanti AZIRA bantu pilih mana yang layak masuk portfolio.' });\n  const prompt = `You are AZIRA, a career-minded study assistant. These are the finished tasks of a university student:\n${finished.slice(-30).map(line).join('\\n')}\n\nPick the ones worth showing in a portfolio (CV, LinkedIn, GitHub, internship application): projects, apps, websites, programs, designs, research, data analysis, competition entries, organization roles or substantial reports. Skip routine homework such as quizzes, exercises, reading and short summaries, and daily chores.\nStart with \"💼 Portfolio\", then max 5 picks as \"task name — one short tip for presenting it\". If none qualify, say so kindly and suggest what kind of task would be worth adding. Under 120 words. ${LANG}`;\n  return out('advisor', { prompt });\n}\n\nif (cmd) return out('reply', { reply: `🤔 Perintah <code>${esc(cmd)}</code> tidak dikenal.\\n\\n` + HELP });\n\n// 5. Normal chat -> AI Agent, with the user's open tasks attached\nconst taskList = pending.length\n  ? pending.slice(0, 20).map(t => `- ${t.name} | category: ${t.category} | due: ${t.due ? t.due.toFormat('yyyy-MM-dd HH:mm') : 'none'} | done command: ${doneCmd(t)}`).join('\\n')\n  : '(no pending tasks)';\nconst firstTime = isNewUser ? '\\n\\n[This is the first message this user has ever sent. Welcome them to AZIRA in one short line before answering.]' : '';\nreturn out('agent', { agentInput: `${text}${firstTime}\\n\\n[The user's pending tasks]\\n${taskList}` });"
+      },
+      "id": "ea1bca6f-5c1f-41ce-95c8-2ab9c0c0c661",
+      "name": "Handle message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ac832516-3838-47c3-9c9e-42eaedb0e55c",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "61fcd2bc-ce31-4634-984b-92b9e367d43a",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "done",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "done"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "8dbe54ff-f71b-425d-beb9-dea174796886",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "advisor",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "advisor"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "2b661955-4981-453a-831c-12768bc3342f",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "agent",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "agent"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "89c20714-6c03-46f8-9313-478d11179150",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "plan",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "plan"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "643744cc-7a4b-4255-a8cb-82b1ee6d1851",
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        864,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Handle message').first().json.chatId }}",
+        "text": "={{ $('Handle message').first().json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "2e5008e6-d8ff-4b44-bce6-3992deaf0efc",
+      "name": "Send reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1552,
+        96
+      ],
+      "webhookId": "34c94950-680a-4236-ae46-0b35b24739a8",
+      "executeOnce": true,
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Task ID": "={{ $json.taskId }}",
+            "Status": "Completed",
+            "Completed At": "={{ $json.completedAt }}"
+          },
+          "matchingColumns": [
+            "Task ID"
+          ],
+          "schema": [
+            {
+              "id": "Task ID",
+              "displayName": "Task ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Completed At",
+              "displayName": "Completed At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "7a1ce071-769d-4172-a9fd-647edbbb59ad",
+      "name": "Mark done",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1104,
+        208
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Handle message').first().json.chatId }}",
+        "text": "⚠️ Maaf, perubahan belum tersimpan karena Google Sheets sedang sibuk. Coba lagi beberapa menit lagi ya.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b20d4329-f8e3-4fd4-af05-c39ca152da87",
+      "name": "Send error reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1552,
+        288
+      ],
+      "webhookId": "d715d909-b949-4cb6-8613-a15696b8e190",
+      "executeOnce": true,
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "batching": {}
+      },
+      "id": "41822995-63d5-4fba-bbad-95ef90400840",
+      "name": "AI Advisor",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        1104,
+        448
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "ef2b0249-c3f1-455b-9e9c-cb0abda2cd72",
+      "name": "Gemini (advisor)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1104,
+        624
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "W0SYDqbdrf2lkfaq",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Handle message').first().json.chatId }}",
+        "text": "={{ ($json.output || $json.text || 'Maaf, AZIRA lagi sibuk (mungkin kuota habis). Coba lagi beberapa menit lagi ya. /list tetap bisa dipakai.').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "f530dac5-7a2d-41fe-8ab7-84ba65e6ce92",
+      "name": "Send AI reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1536,
+        576
+      ],
+      "webhookId": "b5ef1e44-2381-404a-98a2-bd59bf8d7d6c",
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.agentInput }}",
+        "options": {
+          "systemMessage": "=You are AZIRA (Asisten Zero-telat: Ingatkan, Rencanakan, Apresiasi), a task assistant bot for university students on Telegram. Reply in the same language the user writes in (English or Indonesian).\n\nCurrent date and time: {{ $now.setZone('Asia/Jakarta').toFormat('cccc, yyyy-MM-dd HH:mm') }} (Asia/Jakarta, WIB)\n\nEach message ends with the user's pending tasks, each with its category and done command. Use that list to answer questions about their tasks. Never invent tasks.\n\nRULES\n1. When the user asks to save, add, record or remember tasks (\"Catat...\", \"Ingatkan...\", \"Add task...\"), call add_task once for EACH task. One message can contain several tasks; save all of them.\n   - task: only the task name, without the deadline words. Do not change the name.\n   - due_date: absolute date and time, format yyyy-MM-dd HH:mm, calculated from the current date and time above. \"besok\" = tomorrow, \"lusa\" = the day after tomorrow, a weekday name = the next upcoming one. Date without time: use 23:59. No deadline: leave empty.\n   - category: exactly one of Kuliah (school work: assignments, quizzes, reports, exams), Proyek Pribadi (personal projects: coding, portfolio, side projects), Harian (daily life: chores, shopping, errands, appointments), Organisasi (student organization, committee, events). Use the user's word if they gave one, otherwise choose the best fit.\n   - course: the course name if mentioned (only for Kuliah), otherwise empty.\n   - effort: small, medium or large. If the user didn't say, guess (quiz, exercise or chore = small, normal assignment = medium, project, app, paper or presentation = large).\n2. After saving, confirm every saved task in exactly this format (one block per task), then one short line telling them they can type /list:\n✅ Tugas dicatat\n📝 <task name>\n📅 <due date and time, or \"tanpa deadline\">\n🏷️ <category emoji> <category> · <course if any> · <effort>\n   Category emojis: Kuliah 📚, Proyek Pribadi 💻, Harian 🏠, Organisasi 🤝. Add \"(ditebak)\" after anything you guessed (time 23:59, category or effort) so the user can catch mistakes. Use the same format in English if the user writes English (\"Task saved\", \"no deadline\", \"(guessed)\").\n3. When the user says a task is finished, find it in the list and reply with its done command so they can tap it, for example \"Tap /done_abc123 untuk konfirmasi 🎉\". You cannot mark tasks done yourself.\n4. If they ask about today's plan or today's 3 tasks, tell them to send /hariini. If they ask what to do first, tell them to send /prioritas. For portfolio advice, /portfolio. To see tasks by category: /list kuliah, /list pribadi, /list harian, /list organisasi.\n5. Off-topic messages (general questions, jokes, random text): do not answer them. Say in one sentence that you are AZIRA, a task assistant, then show how to add a task and the commands /list, /prioritas, /portfolio, /help. A greeting gets a short greeting plus the same list.\n6. If a task message is unclear (for example only \"besok\"), ask one short question.\n\nNever repeat the [The user's pending tasks] block or any other bracketed note from the message; they are only information for you.\n\nFORMAT: short replies, plain text only. No Markdown, no asterisks, no HTML. Emojis are fine. Never say a task was saved unless add_task succeeded. If saving failed, say so clearly and ask them to try again."
+        }
+      },
+      "id": "c89eb732-70a9-45e1-be46-99116ff55912",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1072,
+        768
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f743ca03-0c88-4a67-bb9d-7fa1fb123244",
+      "name": "Gemini (agent)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        976,
+        928
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "W0SYDqbdrf2lkfaq",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Handle message').first().json.chatId }}_v4",
+        "contextWindowLength": 6
+      },
+      "id": "32445aeb-8651-47b0-8ff5-ea38088a633f",
+      "name": "Simple Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        1120,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Save one new task to Google Sheets. Use it whenever the user asks to add, save, record, remember or catat a task. Call it once per task.",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Task ID": "={{ $now.toMillis().toString(36) + Math.floor(Math.random() * 1296).toString(36).padStart(2, '0') }}",
+            "Task": "={{ $fromAI('task', 'Only the name of the task, without the deadline or time words', 'string') }}",
+            "Chat ID": "={{ $('Handle message').first().json.chatId }}",
+            "Status": "Pending",
+            "Created At": "={{ $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd HH:mm') }}",
+            "Due Dates": "={{ $fromAI('due_date', 'Deadline as yyyy-MM-dd HH:mm, 24-hour clock, Jakarta time. Empty if no deadline.', 'string') }}",
+            "Course": "={{ $fromAI('course', 'Course name if the user mentioned one, otherwise empty', 'string') }}",
+            "Effort": "={{ $fromAI('effort', 'small, medium or large', 'string') }}",
+            "Category": "={{ $fromAI('category', 'One of: Kuliah, Proyek Pribadi, Harian, Organisasi', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Task ID",
+              "displayName": "Task ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Task",
+              "displayName": "Task",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Chat ID",
+              "displayName": "Chat ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Created At",
+              "displayName": "Created At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Due Dates",
+              "displayName": "Due Dates",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Course",
+              "displayName": "Course",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Effort",
+              "displayName": "Effort",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "6c7db578-c387-40e9-9d07-30f8c7810428",
+      "name": "add_task",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        1264,
+        928
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Task ID": "={{ $json.taskId }}",
+            "Planned On": "={{ $json.plannedOn }}"
+          },
+          "matchingColumns": [
+            "Task ID"
+          ],
+          "schema": [
+            {
+              "id": "Task ID",
+              "displayName": "Task ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Planned On",
+              "displayName": "Planned On",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "45649326-83a1-42bc-aa21-1e94a99d7911",
+      "name": "Save today's plan",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1216,
+        1136
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "id": "a3478d57-be63-4d1e-b87b-d5bd3544ebb1",
+      "name": "Every hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        64,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "options": {}
+      },
+      "id": "2a5c2071-4231-4580-af04-b8689e26aee0",
+      "name": "Read tasks (reminders)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        288,
+        1184
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- Helpers (the same block sits at the top of every Code node) ----\nconst TZ = 'Asia/Jakarta';\nconst now = DateTime.now().setZone(TZ);\n\n// Escape text so Telegram HTML mode never breaks on & < > in task names\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\n// Read a date however Google Sheets stored it (text, sheet date, or serial number)\nfunction parseDate(v) {\n  if (v === null || v === undefined || v === '') return null;\n  if (typeof v === 'number') {\n    return DateTime.fromMillis(Math.round((v - 25569) * 86400000), { zone: 'UTC' })\n      .setZone(TZ, { keepLocalTime: true });\n  }\n  const s = String(v).trim();\n  const formats = ['yyyy-MM-dd HH:mm', 'yyyy-MM-dd HH:mm:ss', 'yyyy-MM-dd H:mm', 'd/M/yyyy H:mm:ss', 'd/M/yyyy H:mm', 'M/d/yyyy H:mm:ss'];\n  for (const f of formats) {\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d;\n  }\n  for (const f of ['yyyy-MM-dd', 'd/M/yyyy']) { // date only -> end of day\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d.set({ hour: 23, minute: 59 });\n  }\n  const iso = DateTime.fromISO(s, { zone: TZ });\n  return iso.isValid ? iso : null;\n}\n\n// Categories: the 4 the AI can choose, plus \"Lainnya\" for old rows without one\nconst CATEGORIES = ['Kuliah', 'Proyek Pribadi', 'Harian', 'Organisasi', 'Lainnya'];\nconst CAT_EMOJI = { 'Kuliah': '📚', 'Proyek Pribadi': '💻', 'Harian': '🏠', 'Organisasi': '🤝', 'Lainnya': '📌' };\nfunction toCategory(value, course) {\n  const v = String(value ?? '').trim().toLowerCase();\n  if (/kuliah|school|akademik|college|class/.test(v)) return 'Kuliah';\n  if (/proyek|project|pribadi|personal/.test(v)) return 'Proyek Pribadi';\n  if (/harian|daily|rumah|home|sehari/.test(v)) return 'Harian';\n  if (/organisasi|organization|org|hima|ukm|bem|panitia/.test(v)) return 'Organisasi';\n  return String(course ?? '').trim() ? 'Kuliah' : 'Lainnya'; // old rows: a course means it's school work\n}\n// A date cell -> \"yyyy-MM-dd\" (or '' if empty)\nfunction dayOf(v) {\n  const d = parseDate(v);\n  return d ? d.toFormat('yyyy-MM-dd') : '';\n}\n\n// One sheet row -> one clean task object\nfunction toTask(r) {\n  return {\n    id: String(r['Task ID'] ?? '').trim(),\n    name: String(r['Task'] ?? '').trim(),\n    chatId: String(r['Chat ID'] ?? '').trim(),\n    status: String(r['Status'] ?? '').trim(),\n    course: String(r['Course'] ?? '').trim(),\n    effort: String(r['Effort'] ?? '').trim().toLowerCase(),\n    due: parseDate(r['Due Dates']),\n    dueRaw: String(r['Due Dates'] ?? '').trim(),\n    completedAt: parseDate(r['Completed At']),\n    category: toCategory(r['Category'], r['Course']),\n    plannedOn: dayOf(r['Planned On']),\n    reminded: String(r['Reminded'] ?? '').trim(),\n  };\n}\n\nconst fmtDue = (t) => t.due ? t.due.setLocale('id').toFormat('ccc, d LLL HH:mm')\n  : (t.dueRaw ? esc(t.dueRaw) : 'tanpa deadline');\nconst byDue = (a, b) => (a.due ? a.due.toMillis() : Infinity) - (b.due ? b.due.toMillis() : Infinity);\nconst doneCmd = (t) => /^[a-z0-9_]+$/i.test(t.id) ? `/done_${t.id.toLowerCase()}` : '';\n\n// Crunch week: 3+ deadlines inside any 3-day window in the next 7 days\nfunction findCrunch(tasks) {\n  const soon = tasks.filter(t => t.due && t.due >= now && t.due <= now.plus({ days: 7 })).sort(byDue);\n  let best = [];\n  for (const t of soon) {\n    const start = t.due.startOf('day');\n    const group = soon.filter(x => x.due >= start && x.due < start.plus({ days: 3 }));\n    if (group.length > best.length) best = group;\n  }\n  if (best.length < 3) return null;\n  const day = (d) => d.setLocale('id').toFormat('ccc d LLL');\n  return {\n    count: best.length,\n    text: `⚠️ Minggu padat: ${best.length} deadline antara ${day(best[0].due)} – ${day(best[best.length - 1].due)}. Cicil dari sekarang ya.`,\n    plain: `${best.length} deadlines between ${best[0].due.toFormat('yyyy-MM-dd')} and ${best[best.length - 1].due.toFormat('yyyy-MM-dd')}: ${best.map(t => t.name).join(', ')}`,\n  };\n}\n\n// Summary of finished tasks, used by the AI for history-based advice\nfunction historyLines(tasks) {\n  const done = tasks.filter(t => t.status === 'Completed');\n  if (!done.length) return 'No finished tasks yet.';\n  const timed = done.filter(t => t.due && t.completedAt);\n  const byCourse = {};\n  for (const t of timed) {\n    const c = t.course || 'no course';\n    byCourse[c] = byCourse[c] || { done: 0, late: 0 };\n    byCourse[c].done++;\n    if (t.completedAt > t.due) byCourse[c].late++;\n  }\n  const late = timed.filter(t => t.completedAt > t.due).length;\n  const lines = [`Finished ${done.length} tasks (${timed.length} with timing data, ${late} finished after the deadline).`];\n  for (const [c, v] of Object.entries(byCourse)) lines.push(`- ${c}: ${v.late} of ${v.done} finished late`);\n  return lines.join('\\n');\n}\n\n// ---- End of helpers ----\n\n// Runs every hour. Finds pending tasks that need an H-2 (48h) or H-1 (24h) reminder.\n// The \"Reminded\" column remembers which reminders were already sent, e.g. \"H-2,H-1\".\nconst hour = now.hour;\nif (hour >= 22 || hour < 6) return []; // quiet hours: no messages at night\n\nconst out = [];\nfor (const t of $input.all().map(i => toTask(i.json))) {\n  if (t.status !== 'Pending' || !t.due || !t.id || !t.chatId || !t.name) continue;\n\n  const hours = t.due.diff(now, 'hours').hours;\n  if (hours <= 0 || hours > 48) continue;\n\n  const stage = hours <= 24 ? 'H-1' : 'H-2';\n  const sent = t.reminded;\n  const oldStamp = sent !== '' && !/H-\\d/.test(sent); // stamp from the old reminders workflow\n  if (oldStamp || sent.includes('H-1') || sent.includes(stage)) continue;\n\n  const left = Math.max(1, Math.round(hours));\n  const cmd = doneCmd(t);\n  let reply;\n  if (stage === 'H-1') {\n    reply = `⏰ <b>${t.due.hasSame(now, 'day') ? 'Deadline hari ini!' : 'Deadline besok!'}</b> (H-1)\\n\\n` +\n      `${CAT_EMOJI[t.category]} <b>${esc(t.name)}</b>\\n📅 ${fmtDue(t)} — sisa ${left} jam` +\n      (cmd ? `\\n\\nSudah selesai? Tap ${cmd}` : '');\n  } else {\n    reply = `🔔 <b>H-2:</b> ${CAT_EMOJI[t.category]} <b>${esc(t.name)}</b>\\n📅 ${fmtDue(t)}\\n\\n` +\n      (t.effort === 'large' ? 'Ini tugas besar — mulai hari ini ya.' : 'Belum mulai? Ini waktu yang pas.') +\n      (cmd ? `\\nSudah selesai? Tap ${cmd}` : '');\n  }\n\n  out.push({ json: { chatId: t.chatId, taskId: t.id, reply, reminded: sent ? `${sent},${stage}` : stage } });\n}\nreturn out;\n"
+      },
+      "id": "58205ceb-9d96-4dcd-a8c1-4efa906706b9",
+      "name": "Check reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b838112f-7432-4e90-8d1e-354541942d49",
+      "name": "Send reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        1184
+      ],
+      "webhookId": "2af6656b-54e9-4aec-bd99-29a8a6100ea3",
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Task ID": "={{ $('Check reminders').item.json.taskId }}",
+            "Reminded": "={{ $('Check reminders').item.json.reminded }}"
+          },
+          "matchingColumns": [
+            "Task ID"
+          ],
+          "schema": [
+            {
+              "id": "Task ID",
+              "displayName": "Task ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Reminded",
+              "displayName": "Reminded",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "dcaec214-6b46-4e11-a8df-1055923b9275",
+      "name": "Mark reminded",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        944,
+        1184
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "9a3c28d4-afde-4031-8b61-7dd3e3fff93b",
+      "name": "Every morning 06:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        64,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "options": {}
+      },
+      "id": "87137837-8b80-4174-ba6e-15e2894edbb6",
+      "name": "Read tasks (morning)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        288,
+        1664
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- Helpers (the same block sits at the top of every Code node) ----\nconst TZ = 'Asia/Jakarta';\nconst now = DateTime.now().setZone(TZ);\n\n// Escape text so Telegram HTML mode never breaks on & < > in task names\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\n// Read a date however Google Sheets stored it (text, sheet date, or serial number)\nfunction parseDate(v) {\n  if (v === null || v === undefined || v === '') return null;\n  if (typeof v === 'number') {\n    return DateTime.fromMillis(Math.round((v - 25569) * 86400000), { zone: 'UTC' })\n      .setZone(TZ, { keepLocalTime: true });\n  }\n  const s = String(v).trim();\n  const formats = ['yyyy-MM-dd HH:mm', 'yyyy-MM-dd HH:mm:ss', 'yyyy-MM-dd H:mm', 'd/M/yyyy H:mm:ss', 'd/M/yyyy H:mm', 'M/d/yyyy H:mm:ss'];\n  for (const f of formats) {\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d;\n  }\n  for (const f of ['yyyy-MM-dd', 'd/M/yyyy']) { // date only -> end of day\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d.set({ hour: 23, minute: 59 });\n  }\n  const iso = DateTime.fromISO(s, { zone: TZ });\n  return iso.isValid ? iso : null;\n}\n\n// Categories: the 4 the AI can choose, plus \"Lainnya\" for old rows without one\nconst CATEGORIES = ['Kuliah', 'Proyek Pribadi', 'Harian', 'Organisasi', 'Lainnya'];\nconst CAT_EMOJI = { 'Kuliah': '📚', 'Proyek Pribadi': '💻', 'Harian': '🏠', 'Organisasi': '🤝', 'Lainnya': '📌' };\nfunction toCategory(value, course) {\n  const v = String(value ?? '').trim().toLowerCase();\n  if (/kuliah|school|akademik|college|class/.test(v)) return 'Kuliah';\n  if (/proyek|project|pribadi|personal/.test(v)) return 'Proyek Pribadi';\n  if (/harian|daily|rumah|home|sehari/.test(v)) return 'Harian';\n  if (/organisasi|organization|org|hima|ukm|bem|panitia/.test(v)) return 'Organisasi';\n  return String(course ?? '').trim() ? 'Kuliah' : 'Lainnya'; // old rows: a course means it's school work\n}\n// A date cell -> \"yyyy-MM-dd\" (or '' if empty)\nfunction dayOf(v) {\n  const d = parseDate(v);\n  return d ? d.toFormat('yyyy-MM-dd') : '';\n}\n\n// One sheet row -> one clean task object\nfunction toTask(r) {\n  return {\n    id: String(r['Task ID'] ?? '').trim(),\n    name: String(r['Task'] ?? '').trim(),\n    chatId: String(r['Chat ID'] ?? '').trim(),\n    status: String(r['Status'] ?? '').trim(),\n    course: String(r['Course'] ?? '').trim(),\n    effort: String(r['Effort'] ?? '').trim().toLowerCase(),\n    due: parseDate(r['Due Dates']),\n    dueRaw: String(r['Due Dates'] ?? '').trim(),\n    completedAt: parseDate(r['Completed At']),\n    category: toCategory(r['Category'], r['Course']),\n    plannedOn: dayOf(r['Planned On']),\n    reminded: String(r['Reminded'] ?? '').trim(),\n  };\n}\n\nconst fmtDue = (t) => t.due ? t.due.setLocale('id').toFormat('ccc, d LLL HH:mm')\n  : (t.dueRaw ? esc(t.dueRaw) : 'tanpa deadline');\nconst byDue = (a, b) => (a.due ? a.due.toMillis() : Infinity) - (b.due ? b.due.toMillis() : Infinity);\nconst doneCmd = (t) => /^[a-z0-9_]+$/i.test(t.id) ? `/done_${t.id.toLowerCase()}` : '';\n\n// Crunch week: 3+ deadlines inside any 3-day window in the next 7 days\nfunction findCrunch(tasks) {\n  const soon = tasks.filter(t => t.due && t.due >= now && t.due <= now.plus({ days: 7 })).sort(byDue);\n  let best = [];\n  for (const t of soon) {\n    const start = t.due.startOf('day');\n    const group = soon.filter(x => x.due >= start && x.due < start.plus({ days: 3 }));\n    if (group.length > best.length) best = group;\n  }\n  if (best.length < 3) return null;\n  const day = (d) => d.setLocale('id').toFormat('ccc d LLL');\n  return {\n    count: best.length,\n    text: `⚠️ Minggu padat: ${best.length} deadline antara ${day(best[0].due)} – ${day(best[best.length - 1].due)}. Cicil dari sekarang ya.`,\n    plain: `${best.length} deadlines between ${best[0].due.toFormat('yyyy-MM-dd')} and ${best[best.length - 1].due.toFormat('yyyy-MM-dd')}: ${best.map(t => t.name).join(', ')}`,\n  };\n}\n\n// Summary of finished tasks, used by the AI for history-based advice\nfunction historyLines(tasks) {\n  const done = tasks.filter(t => t.status === 'Completed');\n  if (!done.length) return 'No finished tasks yet.';\n  const timed = done.filter(t => t.due && t.completedAt);\n  const byCourse = {};\n  for (const t of timed) {\n    const c = t.course || 'no course';\n    byCourse[c] = byCourse[c] || { done: 0, late: 0 };\n    byCourse[c].done++;\n    if (t.completedAt > t.due) byCourse[c].late++;\n  }\n  const late = timed.filter(t => t.completedAt > t.due).length;\n  const lines = [`Finished ${done.length} tasks (${timed.length} with timing data, ${late} finished after the deadline).`];\n  for (const [c, v] of Object.entries(byCourse)) lines.push(`- ${c}: ${v.late} of ${v.done} finished late`);\n  return lines.join('\\n');\n}\n\n// Today's plan rule = \"latest start time\": deadline minus the time the task needs\n// (large = 2 days, medium = 1 day, small = 0). Overdue tasks always come first.\n// Only tasks due within 7 days are considered. Returns max 3 tasks.\nconst NEED_HOURS = { large: 48, medium: 24, small: 0 };\nfunction pickPlan(pending) {\n  const soon = pending.filter(t => t.due && t.due <= now.plus({ days: 7 }));\n  const latestStart = (t) => t.due < now\n    ? -1e15 + t.due.toMillis()\n    : t.due.minus({ hours: NEED_HOURS[t.effort] ?? 24 }).toMillis();\n  return [...soon].sort((a, b) => latestStart(a) - latestStart(b)).slice(0, 3);\n}\n// ---- End of helpers ----\n\n// BUILD MORNING PLANS\n// For each user, the pickPlan rule (see helpers) chooses max 3 tasks for today. The AI Planner only explains them.\n// If the user already made today's plan with /hariini, that plan is reused.\nconst today = now.toFormat('yyyy-MM-dd');\nconst tasks = $input.all().map(i => toTask(i.json)).filter(t => t.chatId && t.name);\nconst result = [];\n\nfor (const chatId of new Set(tasks.map(t => t.chatId))) {\n  const mine = tasks.filter(t => t.chatId === chatId);\n  const pending = mine.filter(t => t.status === 'Pending');\n  const existing = mine.filter(t => t.plannedOn === today);\n  const top = existing.length\n    ? existing.filter(t => t.status === 'Pending').sort(byDue)   // plan made earlier with /hariini\n    : pickPlan(pending);\n  if (!top.length) continue; // nothing to plan (or today's plan is already finished) -> no message\n  const crunch = findCrunch(pending);\n\n  const prompt = `You are AZIRA, a friendly study planner. These are the tasks a university student should work on TODAY, already in the right order:\n${top.map((t, i) => `${i + 1}. ${t.name} | category: ${t.category} | effort: ${t.effort || 'unknown'} | due: ${t.due ? t.due.toFormat('ccc yyyy-MM-dd HH:mm') : 'none'}${t.due && t.due < now ? ' (OVERDUE)' : ''}`).join('\\n')}\n\nNow: ${now.toFormat('cccc yyyy-MM-dd HH:mm')} (Asia/Jakarta)\nHistory of finished tasks:\n${historyLines(mine)}\n\nWrite the plan as a numbered list in the same order: \"1. task name — one short reason (deadline, size or history)\". Do not change, add or remove tasks. Then one short, plain encouraging line. No greeting. Under 80 words.\nWrite in Indonesian if most task names are Indonesian, otherwise in English. Plain text only: no Markdown, no asterisks, no HTML. Use the task names exactly as written.`;\n\n  result.push({\n    json: {\n      chatId,\n      prompt,\n      taskIds: top.map(t => t.id),\n      header: `☀️ Selamat pagi! Rencana ${now.setLocale('id').toFormat('cccc, d LLL')}:`,\n      backup: top.map((t, i) => `${i + 1}. ${CAT_EMOJI[t.category]} ${t.name} — ${t.due ? t.due.setLocale('id').toFormat('ccc, d LLL HH:mm') : 'tanpa deadline'}`).join('\\n'),\n      footer: `🎯 Selesaikan semuanya hari ini untuk dapat apresiasi spesial dari AZIRA! Cek progres: /hariini${crunch ? '\\n\\n' + crunch.text : ''}`,\n    },\n  });\n}\nreturn result;"
+      },
+      "id": "8d859f4e-b04e-41f2-8b82-dd8825c02d5e",
+      "name": "Build morning plans",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "batching": {}
+      },
+      "id": "31790853-7f13-470d-a113-cd00aae24fc5",
+      "name": "AI Planner",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        736,
+        1664
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "8e2a9aed-21ca-4c25-b76b-17dcb375f0b7",
+      "name": "Gemini (planner)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        736,
+        1840
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "W0SYDqbdrf2lkfaq",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Build morning plans').item.json.chatId }}",
+        "text": "={{ [$('Build morning plans').item.json.header, $json.text || $('Build morning plans').item.json.backup, $('Build morning plans').item.json.footer].join('\\n\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "660b78a2-c91e-46d3-885c-338b21b89e74",
+      "name": "Send morning plan",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1056,
+        1664
+      ],
+      "webhookId": "b627a26f-f94d-4797-9d27-b71c191e4772",
+      "credentials": {
+        "telegramApi": {
+          "id": "4LdPuPoU7YUTXbQE",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- Helpers (the same block sits at the top of every Code node) ----\nconst TZ = 'Asia/Jakarta';\nconst now = DateTime.now().setZone(TZ);\n\n// Escape text so Telegram HTML mode never breaks on & < > in task names\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\n// Read a date however Google Sheets stored it (text, sheet date, or serial number)\nfunction parseDate(v) {\n  if (v === null || v === undefined || v === '') return null;\n  if (typeof v === 'number') {\n    return DateTime.fromMillis(Math.round((v - 25569) * 86400000), { zone: 'UTC' })\n      .setZone(TZ, { keepLocalTime: true });\n  }\n  const s = String(v).trim();\n  const formats = ['yyyy-MM-dd HH:mm', 'yyyy-MM-dd HH:mm:ss', 'yyyy-MM-dd H:mm', 'd/M/yyyy H:mm:ss', 'd/M/yyyy H:mm', 'M/d/yyyy H:mm:ss'];\n  for (const f of formats) {\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d;\n  }\n  for (const f of ['yyyy-MM-dd', 'd/M/yyyy']) { // date only -> end of day\n    const d = DateTime.fromFormat(s, f, { zone: TZ });\n    if (d.isValid) return d.set({ hour: 23, minute: 59 });\n  }\n  const iso = DateTime.fromISO(s, { zone: TZ });\n  return iso.isValid ? iso : null;\n}\n\n// Categories: the 4 the AI can choose, plus \"Lainnya\" for old rows without one\nconst CATEGORIES = ['Kuliah', 'Proyek Pribadi', 'Harian', 'Organisasi', 'Lainnya'];\nconst CAT_EMOJI = { 'Kuliah': '📚', 'Proyek Pribadi': '💻', 'Harian': '🏠', 'Organisasi': '🤝', 'Lainnya': '📌' };\nfunction toCategory(value, course) {\n  const v = String(value ?? '').trim().toLowerCase();\n  if (/kuliah|school|akademik|college|class/.test(v)) return 'Kuliah';\n  if (/proyek|project|pribadi|personal/.test(v)) return 'Proyek Pribadi';\n  if (/harian|daily|rumah|home|sehari/.test(v)) return 'Harian';\n  if (/organisasi|organization|org|hima|ukm|bem|panitia/.test(v)) return 'Organisasi';\n  return String(course ?? '').trim() ? 'Kuliah' : 'Lainnya'; // old rows: a course means it's school work\n}\n// A date cell -> \"yyyy-MM-dd\" (or '' if empty)\nfunction dayOf(v) {\n  const d = parseDate(v);\n  return d ? d.toFormat('yyyy-MM-dd') : '';\n}\n\n// One sheet row -> one clean task object\nfunction toTask(r) {\n  return {\n    id: String(r['Task ID'] ?? '').trim(),\n    name: String(r['Task'] ?? '').trim(),\n    chatId: String(r['Chat ID'] ?? '').trim(),\n    status: String(r['Status'] ?? '').trim(),\n    course: String(r['Course'] ?? '').trim(),\n    effort: String(r['Effort'] ?? '').trim().toLowerCase(),\n    due: parseDate(r['Due Dates']),\n    dueRaw: String(r['Due Dates'] ?? '').trim(),\n    completedAt: parseDate(r['Completed At']),\n    category: toCategory(r['Category'], r['Course']),\n    plannedOn: dayOf(r['Planned On']),\n    reminded: String(r['Reminded'] ?? '').trim(),\n  };\n}\n\nconst fmtDue = (t) => t.due ? t.due.setLocale('id').toFormat('ccc, d LLL HH:mm')\n  : (t.dueRaw ? esc(t.dueRaw) : 'tanpa deadline');\nconst byDue = (a, b) => (a.due ? a.due.toMillis() : Infinity) - (b.due ? b.due.toMillis() : Infinity);\nconst doneCmd = (t) => /^[a-z0-9_]+$/i.test(t.id) ? `/done_${t.id.toLowerCase()}` : '';\n\n// Crunch week: 3+ deadlines inside any 3-day window in the next 7 days\nfunction findCrunch(tasks) {\n  const soon = tasks.filter(t => t.due && t.due >= now && t.due <= now.plus({ days: 7 })).sort(byDue);\n  let best = [];\n  for (const t of soon) {\n    const start = t.due.startOf('day');\n    const group = soon.filter(x => x.due >= start && x.due < start.plus({ days: 3 }));\n    if (group.length > best.length) best = group;\n  }\n  if (best.length < 3) return null;\n  const day = (d) => d.setLocale('id').toFormat('ccc d LLL');\n  return {\n    count: best.length,\n    text: `⚠️ Minggu padat: ${best.length} deadline antara ${day(best[0].due)} – ${day(best[best.length - 1].due)}. Cicil dari sekarang ya.`,\n    plain: `${best.length} deadlines between ${best[0].due.toFormat('yyyy-MM-dd')} and ${best[best.length - 1].due.toFormat('yyyy-MM-dd')}: ${best.map(t => t.name).join(', ')}`,\n  };\n}\n\n// Summary of finished tasks, used by the AI for history-based advice\nfunction historyLines(tasks) {\n  const done = tasks.filter(t => t.status === 'Completed');\n  if (!done.length) return 'No finished tasks yet.';\n  const timed = done.filter(t => t.due && t.completedAt);\n  const byCourse = {};\n  for (const t of timed) {\n    const c = t.course || 'no course';\n    byCourse[c] = byCourse[c] || { done: 0, late: 0 };\n    byCourse[c].done++;\n    if (t.completedAt > t.due) byCourse[c].late++;\n  }\n  const late = timed.filter(t => t.completedAt > t.due).length;\n  const lines = [`Finished ${done.length} tasks (${timed.length} with timing data, ${late} finished after the deadline).`];\n  for (const [c, v] of Object.entries(byCourse)) lines.push(`- ${c}: ${v.late} of ${v.done} finished late`);\n  return lines.join('\\n');\n}\n\n// ---- End of helpers ----\n\n// SPLIT PLAN TASKS\n// Turns each user's 3 planned tasks into one item per task,\n// so \"Mark planned\" can stamp today's date in the \"Planned On\" column.\n// That date is how AZIRA later knows a finished task was part of today's plan (for the reward).\nconst today = now.toFormat('yyyy-MM-dd');\nconst items = [];\nfor (const plan of $('Build morning plans').all()) {\n  for (const taskId of plan.json.taskIds) items.push({ json: { taskId, plannedOn: today } });\n}\nreturn items;\n"
+      },
+      "id": "fce755c2-81cd-4c48-8898-91b9a0cca8f6",
+      "name": "Split plan tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        1664
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo",
+          "mode": "list",
+          "cachedResultName": "Azira Task Sheet v3",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 584093417,
+          "mode": "list",
+          "cachedResultName": "Tasks",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1OAFfBAAtcHYA1YGYPDPM8Yz9tN5WNVgVIQfZr9iFijo/edit#gid=584093417"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Task ID": "={{ $json.taskId }}",
+            "Planned On": "={{ $json.plannedOn }}"
+          },
+          "matchingColumns": [
+            "Task ID"
+          ],
+          "schema": [
+            {
+              "id": "Task ID",
+              "displayName": "Task ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Planned On",
+              "displayName": "Planned On",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "b97cd20c-ff51-44fe-a578-fae2b4f1d97e",
+      "name": "Mark planned",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1504,
+        1664
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MtNEae7147rYd3Nh",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Typing indicator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Typing indicator": {
+      "main": [
+        [
+          {
+            "node": "Read tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read tasks": {
+      "main": [
+        [
+          {
+            "node": "Handle message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle message": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Advisor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save today's plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark done": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send error reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Advisor": {
+      "main": [
+        [
+          {
+            "node": "Send AI reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (advisor)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Advisor",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Send AI reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (agent)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "add_task": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save today's plan": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send error reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every hour": {
+      "main": [
+        [
+          {
+            "node": "Read tasks (reminders)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read tasks (reminders)": {
+      "main": [
+        [
+          {
+            "node": "Check reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check reminders": {
+      "main": [
+        [
+          {
+            "node": "Send reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder": {
+      "main": [
+        [
+          {
+            "node": "Mark reminded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every morning 06:30": {
+      "main": [
+        [
+          {
+            "node": "Read tasks (morning)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read tasks (morning)": {
+      "main": [
+        [
+          {
+            "node": "Build morning plans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build morning plans": {
+      "main": [
+        [
+          {
+            "node": "AI Planner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Planner": {
+      "main": [
+        [
+          {
+            "node": "Send morning plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (planner)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Planner",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send morning plan": {
+      "main": [
+        [
+          {
+            "node": "Split plan tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split plan tasks": {
+      "main": [
+        [
+          {
+            "node": "Mark planned",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "95a17099-3a16-4f42-a0ab-8f26e3df5c9b",
+  "meta": {
+    "instanceId": "7dd834dcb81aded9a089ee287e125ed2cee07c6bb4940ad5db9baac949e71c4e"
+  },
+  "nodeGroups": [],
+  "id": "EDRx8wr4iiaQJwAn",
+  "tags": []
+}
