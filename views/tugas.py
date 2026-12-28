@@ -6,7 +6,7 @@ Halaman pengelolaan tugas mahasiswa.
 import streamlit as st
 from datetime import timedelta
 
-from lib import rules, ui
+from lib import export, rules, ui
 from lib.rules import CAT_EMOJI, CATEGORIES
 
 
@@ -17,44 +17,20 @@ from lib.rules import CAT_EMOJI, CATEGORIES
 st.markdown("""
 <style>
 
-/* Background halaman */
-.stApp {
-    background-color: #F6F7FC;
-}
-
-/* Ukuran halaman */
-.block-container {
-    max-width: 950px;
-    padding-top: 3rem;
-    padding-bottom: 3rem;
-}
-
-/* Sidebar */
-[data-testid="stSidebar"] {
-    background-color: #FFFFFF;
-    border-right: 1px solid #E9E8F2;
-}
-
-/* Judul */
-h1 {
-    color: #252443 !important;
-    font-weight: 700 !important;
-}
-
 /* Kartu statistik */
 [data-testid="stMetric"] {
     background-color: #FFFFFF;
     border: 1px solid #ECEAF5;
     border-radius: 16px;
     padding: 22px;
-    box-shadow: 0 4px 15px rgba(60,45,120,0.05);
+    box-shadow: 0 4px 15px rgba(15,23,42,0.05);
     transition: 0.2s ease;
 }
 
 /* Animasi kartu */
 [data-testid="stMetric"]:hover {
     transform: translateY(-4px);
-    box-shadow: 0 8px 20px rgba(60,45,120,0.12);
+    box-shadow: 0 8px 20px rgba(15,23,42,0.12);
 }
 
 /* Label statistik */
@@ -65,7 +41,7 @@ h1 {
 
 /* Angka statistik */
 [data-testid="stMetricValue"] {
-    color: #7165D9;
+    color: #111827;
     font-size: 32px;
     font-weight: 700;
 }
@@ -92,11 +68,11 @@ h1 {
 
 /* Banner utama */
 .azira-banner {
-    background: linear-gradient(135deg, #7165D9, #9386E8);
-    padding: 28px;
-    border-radius: 18px;
-    margin: 20px 0 25px 0;
-    box-shadow: 0 8px 20px rgba(113,101,217,0.20);
+    background: linear-gradient(135deg, #4F46E5, #6366F1);
+    padding: 12px 20px;
+    border-radius: 14px;
+    margin: 4px 0 16px 0;
+    box-shadow: 0 8px 20px rgba(79,70,229,0.20);
 }
 
 /* Tulisan kecil banner */
@@ -111,8 +87,14 @@ h1 {
 .azira-banner h3 {
     color: #FFFFFF;
     margin: 0;
-    font-size: 24px;
+    padding: 0;
+    font-size: 16px;
     font-weight: 650;
+}
+
+.azira-banner h3 span {
+    color: #E0E7FF;
+    font-weight: 500;
 }
 
 /* Deskripsi banner */
@@ -141,7 +123,7 @@ h1 {
 
 .azira-progress-fill {
     height: 100%;
-    background: linear-gradient(90deg, #7165D9, #A18CF2);
+    background: linear-gradient(90deg, #4F46E5, #818CF8);
     border-radius: 10px;
 }
 
@@ -181,7 +163,7 @@ filtered_done = done.copy()
 # 3. JUDUL HALAMAN
 # ==================================
 
-st.title("Tugas Saya")
+st.title("📋 Tugas Saya", anchor=False)
 
 st.caption(
     "Kelola tugas, tentukan prioritas, "
@@ -195,9 +177,7 @@ st.caption(
 
 st.markdown("""
 <div class="azira-banner">
-<div class="banner-label">AZIRA — STUDENT PRODUCTIVITY</div>
-<h3>Produktif tanpa merasa terbebani.</h3>
-<p>Satu tugas, satu langkah, satu pencapaian.</p>
+<h3>Produktif tanpa merasa terbebani. <span>Satu tugas, satu langkah, satu pencapaian.</span></h3>
 </div>
 """, unsafe_allow_html=True)
 
@@ -285,91 +265,10 @@ st.caption(
 
 
 # ==================================
-# 8. FOKUS HARI INI
+# 8. RENCANA HARI INI ADA DI BERANDA
 # ==================================
 
-st.divider()
-
-st.markdown(
-    '<div class="section-title">🎯 Fokus Hari Ini</div>',
-    unsafe_allow_html=True
-)
-
-st.caption(
-    "Tugas yang sebaiknya kamu prioritaskan."
-)
-
-# Sama dengan rencana di Beranda dan /hariini di Telegram
-priority_tasks = [t for t in rules.today_plan(tasks) if not t.done] or rules.pick_plan(pend)
-
-if priority_tasks:
-
-    for index, t in enumerate(priority_tasks):
-
-        sisa_hari = (
-            t.due.date() - hari_ini
-        ).days
-
-        if t.due < rules.now():
-
-            status = "🔴 Terlambat"
-            warna = "red"
-
-        elif sisa_hari == 0:
-
-            status = "🟠 Hari ini"
-            warna = "orange"
-
-        elif sisa_hari == 1:
-
-            status = "🟡 Besok"
-            warna = "orange"
-
-        else:
-
-            status = f"🟢 {sisa_hari} hari lagi"
-            warna = "green"
-
-        with st.container(border=True):
-
-            col_task, col_status = st.columns([3, 1])
-
-            with col_task:
-
-                st.write(
-                    f"**{index + 1}. {t.name}**"
-                )
-
-                st.caption(
-                    f"{CAT_EMOJI.get(t.category, '📌')} "
-                    f"{t.category}"
-                )
-
-                st.caption(
-                    "Deadline: "
-                    f"{rules.fmt_dt(t.due)}"
-                )
-
-            with col_status:
-
-                st.markdown(
-                    f":{warna}[**{status}**]"
-                )
-
-else:
-
-    st.info(
-        "Belum ada tugas yang memiliki deadline."
-    )
-
-
-# ==================================
-# 9. PERINGATAN DEADLINE
-# ==================================
-
-if crunch := rules.find_crunch(pend):
-
-    st.warning(crunch)
+st.page_link("views/beranda.py", label="Lihat rencana 3 tugas hari ini di Beranda", icon="🎯")
 
 
 # ==================================
@@ -378,10 +277,18 @@ if crunch := rules.find_crunch(pend):
 
 st.divider()
 
-st.markdown(
-    '<div class="section-title">📋 Daftar Tugas</div>',
-    unsafe_allow_html=True
-)
+head, export_box = st.columns([4, 1], vertical_alignment="bottom")
+head.subheader("📋 Daftar Tugas", anchor=False)
+
+# Export semua tugas (belum selesai + selesai)
+with export_box.popover("⬇️ Export", width="stretch"):
+    st.caption(f"Semua tugasmu ({len(tasks)} tugas), termasuk yang sudah selesai.")
+    stamp = rules.now().strftime("%Y-%m-%d")
+    st.download_button("📊 Excel (.xlsx)", export.to_excel(tasks), f"azira-tugas-{stamp}.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       on_click="ignore", width="stretch")
+    st.download_button("📄 CSV", export.to_csv(tasks), f"azira-tugas-{stamp}.csv",
+                       mime="text/csv", on_click="ignore", width="stretch")
 
 col_search, col_sort = st.columns([2, 1])
 
@@ -692,14 +599,5 @@ with tabs[-1]:
 
 st.divider()
 
-st.caption(
-    "🔴 Lewat deadline  ·  "
-    "🟠 Kurang dari 24 jam  ·  "
-    "🟡 Kurang dari 3 hari  ·  "
-    "🟢 Santai  ·  "
-    "📌 Tanpa deadline"
-)
+ui.legend(inline=True)
 
-st.caption(
-    "AZIRA — Student Productivity Assistant"
-)

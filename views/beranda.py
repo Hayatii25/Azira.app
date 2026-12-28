@@ -7,29 +7,18 @@ import streamlit as st
 from lib import n8n, rules, sheets, ui
 from lib.rules import CAT_EMOJI, CATEGORIES, EFFORTS
 
-st.set_page_config(layout="wide")
 
-CARD = "background:#fff;border:1px solid #e3e8f2;box-shadow:0 4px 14px #0f172a0a;"
+CARD = ui.CARD
 CSS = """<style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
-.stApp {background:#f3f6fb}
-.stApp h1,.stApp h3,.stApp p,.az {font-family:'Plus Jakarta Sans',sans-serif}
-.block-container {max-width:1200px}
 .stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));CARD border-radius:18px;text-align:center;padding:16px}
 .stats small {display:block;color:#5f6c82;font-weight:600}
 .stats b {font-size:26px}
 .warn {background:#fff5cc;border:1px solid #fde68a;color:#6b4e00;border-radius:14px;padding:13px 18px;font-weight:600}
-[class*="st-key-card_"] {CARD border-radius:14px;padding:12px 16px}
-[class*="st-key-card_red"] {border-left:3px solid #e11d48}
 [class*="st-key-side_"] {CARD border-radius:18px;padding:18px 20px}
-.dot {display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:10px}
-.sub {color:#8390a6;font-size:13px;margin-left:21px}
-[class*="st-key-plan-"] button,[class*="st-key-next-"] button {background:#ecfdf5;border:1.5px solid #86efac;color:#16a34a}
 [class*="st-key-cat_"] button {justify-content:flex-start;border-color:transparent;padding-bottom:16px}
 </style>""".replace("CARD", CARD)
 st.html(CSS)
 
-COLORS = {"🔴": "#ef4444", "🟠": "#f59e0b", "🟡": "#facc15", "🟢": "#22c55e", "📌": "#94a3b8"}
 BARS = {"Kuliah": "#2563eb", "Harian": "#f59e0b", "Proyek Pribadi": "#8b5cf6",
         "Organisasi": "#10b981", "Lainnya": "#94a3b8"}
 
@@ -37,37 +26,23 @@ BARS = {"Kuliah": "#2563eb", "Harian": "#f59e0b", "Proyek Pribadi": "#8b5cf6",
 def restore(task_id):
     try:
         sheets.update_task(task_id, {"Status": "Pending", "Completed At": ""})
+        st.session_state["toast"] = "↩️ Tugas dipulihkan"
     except Exception as e:  # noqa: BLE001
         st.session_state["error"] = f"⚠️ Gagal memulihkan, coba lagi. ({e})"
 
 
 def card(t, section):
-    color = "red" if t.flag == "🔴" else "ok"
-    with st.container(key=f"card_{color}_{section}_{t.id}"):
-        info, action = st.columns([9, 1], vertical_alignment="center")
-        meta = [rules.fmt_dt(t.due), t.course,
-                f"ukuran {rules.EFFORT_LABEL.get(t.effort, t.effort)}" if t.effort else ""]
-        info.html(f'<div class="az"><span class="dot" style="background:{COLORS[t.flag]}"></span>'
-                  f'<b>{CAT_EMOJI[t.category]} {escape(t.name)}</b>'
-                  f'<div class="sub">📅 {escape(" · ".join(m for m in meta if m))}</div></div>')
-        action.button("✓", key=f"{section}-{t.id}", help="Tandai selesai",
-                      on_click=ui.mark_done, args=(t, tasks))
+    ui.task_card(t, tasks, section)
 
 
 ui.show_messages()
+if msg := st.session_state.pop("toast", None):
+    st.toast(msg)
 tasks = ui.my_tasks()
 pend = rules.pending(tasks)
 n = rules.now()
 
-# --- Header ---
-brand, todo, add, badge = st.columns([5, 1, 1.3, 1.2], vertical_alignment="center")
-brand.markdown("### :blue[▲] AZIRA")
-todo.page_link("views/tugas.py", label="Tugas", icon="✅")
-add.page_link("views/tambah.py", label="Tambah", icon="➕")
-if sheets.mode() == "demo":
-    badge.markdown(":green-badge[● Mode Demo]")
-
-st.title(f"Halo, {st.session_state.get('name', 'kamu')}! 👋")
+st.title(f"👋 Halo, {st.session_state.get('name', 'kamu')}!", anchor=False)
 st.caption(rules.fmt_day(n))
 
 # --- Catat tugas cepat (dibaca AI, sama seperti halaman Tambah Tugas) ---
@@ -108,6 +83,7 @@ if draft := st.session_state.get("quick_draft"):
         try:
             sheets.add_tasks(draft)
             st.session_state.pop("quick_draft")
+            st.session_state["toast"] = f"✅ {len(draft)} tugas tersimpan"
             st.rerun()
         except Exception as e:  # noqa: BLE001
             st.error(f"⚠️ Gagal menyimpan, coba lagi. ({e})")
@@ -116,7 +92,7 @@ if draft := st.session_state.get("quick_draft"):
         st.rerun()
 
 if not tasks:
-    st.info("Belum ada tugas. Klik **Tambah** untuk mencatat tugas pertamamu.")
+    st.info("Belum ada tugas. Buka **Tambah Tugas** untuk mencatat tugas pertamamu.")
     st.stop()
 
 # --- Statistik ---
@@ -189,10 +165,7 @@ with right:
 
     with st.container(key="side_legend"):
         st.markdown("**Arti warna deadline**")
-        st.html('<div class="az">' + "".join(
-            f'<div><span class="dot" style="background:{COLORS[k]}"></span>{v}</div>' for k, v in [
-                ("🔴", "Lewat deadline"), ("🟠", "&lt; 24 jam"), ("🟡", "&lt; 3 hari"),
-                ("🟢", "Santai"), ("📌", "Tanpa deadline")]) + "</div>")
+        ui.legend()
 
     with st.container(key="side_done"):
         st.markdown("**✅ Selesai baru-baru ini**")

@@ -68,6 +68,26 @@ def fmt_dt(d: datetime | None) -> str:
     return f"{HARI_PENDEK[d.weekday()]}, {d.day} {BULAN[d.month - 1]} {d:%H:%M}"
 
 
+def fmt_due(d: datetime | None, ref: datetime | None = None) -> str:
+    """Deadline yang mudah dibaca: 'Terlambat 1 hari', 'Hari ini, 21:00', 'Besok, 08:00', 'Kam, 31 Des 23:59 · 2 hari lagi'."""
+    if not d:
+        return "tanpa deadline"
+    ref = ref or now()
+    secs = (d - ref).total_seconds()
+    if secs < 0:  # sudah lewat
+        hours = -secs / 3600
+        if hours < 1:
+            return "Baru saja lewat"
+        late = f"{int(hours)} jam" if hours < 24 else f"{int(hours // 24)} hari"
+        return f"Terlambat {late} ({fmt_dt(d)})"
+    days = (d.date() - ref.date()).days
+    if days == 0:
+        return f"Hari ini, {d:%H:%M}"
+    if days == 1:
+        return f"Besok, {d:%H:%M}"
+    return f"{fmt_dt(d)} · {days} hari lagi"
+
+
 def fmt_day(d: datetime) -> str:
     """-> 'Sabtu, 26 Des'"""
     return f"{HARI[d.weekday()]}, {d.day} {BULAN[d.month - 1]}"
