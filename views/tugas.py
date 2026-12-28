@@ -423,6 +423,10 @@ with col_sort:
 # 11. FILTER DEADLINE
 # ==================================
 
+def reset_filter_deadline():
+    st.session_state["filter_deadline"] = "Semua deadline"
+
+
 col_filter, col_reset = st.columns([3, 1])
 
 with col_filter:
@@ -444,16 +448,11 @@ with col_reset:
 
     st.write("")
 
-    if st.button(
+    st.button(
         "Reset filter",
-        use_container_width=True
-    ):
-
-        st.session_state["filter_deadline"] = (
-            "Semua deadline"
-        )
-
-        st.rerun()
+        use_container_width=True,
+        on_click=reset_filter_deadline
+    )
 
 
 # ==================================
@@ -463,12 +462,12 @@ with col_reset:
 if search:
 
     filtered_pend = [
-        t for t in pend
+        t for t in filtered_pend
         if search.lower() in t.title.lower()
     ]
 
     filtered_done = [
-        t for t in done
+        t for t in filtered_done
         if search.lower() in t.title.lower()
     ]
 
