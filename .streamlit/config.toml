@@ -1,6 +1,13 @@
 [theme]
 primaryColor = "#4F46E5"
 base = "light"
+font = "Plus Jakarta Sans:https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap"
+backgroundColor = "#f3f6fb"
+secondaryBackgroundColor = "#e9eef7"
+textColor = "#1e293b"
+
+[theme.sidebar]
+backgroundColor = "#ffffff"
 
 [server]
 headless = true
