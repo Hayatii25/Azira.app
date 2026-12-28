@@ -210,16 +210,16 @@ total = len(pend) + len(done)
 
 terlambat = len([
     t for t in pend
-    if t.deadline is not None
-    and t.deadline < rules.now()
+    if t.due is not None
+    and t.due < rules.now()
 ])
 
 hari_ini = rules.now().date()
 
 tugas_hari_ini = [
     t for t in pend
-    if t.deadline is not None
-    and t.deadline.date() == hari_ini
+    if t.due is not None
+    and t.due.date() == hari_ini
 ]
 
 
@@ -299,30 +299,18 @@ st.caption(
     "Tugas yang sebaiknya kamu prioritaskan."
 )
 
-# Mengambil tugas yang memiliki deadline
-priority_tasks = [
-    t for t in pend
-    if t.deadline is not None
-]
-
-# Mengurutkan deadline paling dekat
-priority_tasks = sorted(
-    priority_tasks,
-    key=lambda t: t.deadline
-)
-
-# Mengambil maksimal 3 tugas
-priority_tasks = priority_tasks[:3]
+# Sama dengan rencana di Beranda dan /hariini di Telegram
+priority_tasks = [t for t in rules.today_plan(tasks) if not t.done] or rules.pick_plan(pend)
 
 if priority_tasks:
 
     for index, t in enumerate(priority_tasks):
 
         sisa_hari = (
-            t.deadline.date() - hari_ini
+            t.due.date() - hari_ini
         ).days
 
-        if t.deadline < rules.now():
+        if t.due < rules.now():
 
             status = "🔴 Terlambat"
             warna = "red"
@@ -349,7 +337,7 @@ if priority_tasks:
             with col_task:
 
                 st.write(
-                    f"**{index + 1}. {t.title}**"
+                    f"**{index + 1}. {t.name}**"
                 )
 
                 st.caption(
@@ -359,7 +347,7 @@ if priority_tasks:
 
                 st.caption(
                     "Deadline: "
-                    f"{t.deadline.strftime('%d %B %Y, %H:%M')}"
+                    f"{rules.fmt_dt(t.due)}"
                 )
 
             with col_status:
@@ -450,7 +438,7 @@ with col_reset:
 
     st.button(
         "Reset filter",
-        use_container_width=True,
+        width="stretch",
         on_click=reset_filter_deadline
     )
 
@@ -463,12 +451,12 @@ if search:
 
     filtered_pend = [
         t for t in filtered_pend
-        if search.lower() in t.title.lower()
+        if search.lower() in t.name.lower()
     ]
 
     filtered_done = [
         t for t in filtered_done
-        if search.lower() in t.title.lower()
+        if search.lower() in t.name.lower()
     ]
 
 
@@ -480,8 +468,8 @@ if filter_deadline == "Hari ini":
 
     filtered_pend = [
         t for t in filtered_pend
-        if t.deadline is not None
-        and t.deadline.date() == hari_ini
+        if t.due is not None
+        and t.due.date() == hari_ini
     ]
 
 
@@ -491,8 +479,8 @@ elif filter_deadline == "Besok":
 
     filtered_pend = [
         t for t in filtered_pend
-        if t.deadline is not None
-        and t.deadline.date() == besok
+        if t.due is not None
+        and t.due.date() == besok
     ]
 
 
@@ -500,8 +488,8 @@ elif filter_deadline == "7 hari ke depan":
 
     filtered_pend = [
         t for t in filtered_pend
-        if t.deadline is not None
-        and hari_ini <= t.deadline.date()
+        if t.due is not None
+        and hari_ini <= t.due.date()
         <= hari_ini + timedelta(days=7)
     ]
 
@@ -510,8 +498,8 @@ elif filter_deadline == "Terlambat":
 
     filtered_pend = [
         t for t in filtered_pend
-        if t.deadline is not None
-        and t.deadline < rules.now()
+        if t.due is not None
+        and t.due < rules.now()
     ]
 
 
@@ -519,7 +507,7 @@ elif filter_deadline == "Tanpa deadline":
 
     filtered_pend = [
         t for t in filtered_pend
-        if t.deadline is None
+        if t.due is None
     ]
 
 
@@ -531,17 +519,17 @@ if sort_by == "Deadline terdekat":
 
     dengan_deadline = [
         t for t in filtered_pend
-        if t.deadline is not None
+        if t.due is not None
     ]
 
     tanpa_deadline = [
         t for t in filtered_pend
-        if t.deadline is None
+        if t.due is None
     ]
 
     filtered_pend = sorted(
         dengan_deadline,
-        key=lambda t: t.deadline
+        key=lambda t: t.due
     ) + tanpa_deadline
 
 
@@ -549,17 +537,17 @@ elif sort_by == "Deadline terjauh":
 
     dengan_deadline = [
         t for t in filtered_pend
-        if t.deadline is not None
+        if t.due is not None
     ]
 
     tanpa_deadline = [
         t for t in filtered_pend
-        if t.deadline is None
+        if t.due is None
     ]
 
     filtered_pend = sorted(
         dengan_deadline,
-        key=lambda t: t.deadline,
+        key=lambda t: t.due,
         reverse=True
     ) + tanpa_deadline
 
@@ -568,7 +556,7 @@ elif sort_by == "Nama tugas A–Z":
 
     filtered_pend = sorted(
         filtered_pend,
-        key=lambda t: t.title.lower()
+        key=lambda t: t.name.lower()
     )
 
 
@@ -576,7 +564,7 @@ elif sort_by == "Nama tugas Z–A":
 
     filtered_pend = sorted(
         filtered_pend,
-        key=lambda t: t.title.lower(),
+        key=lambda t: t.name.lower(),
         reverse=True
     )
 
