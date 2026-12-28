@@ -143,12 +143,12 @@ Tips menghindari bentrok: **satu orang = satu file halaman.** Kalau harus mengub
 | **Sen 28** | **Semua:** deploy (Bagian 5), tes web ↔ Telegram, perbaiki bug, **berhenti menambah fitur sore hari**, siapkan data demo, naskah demo, slide, **rekam video cadangan** | | |
 | **Sel 29** | 🎤 **Presentasi** | | |
 
-Ide pengembangan kalau ada waktu: grafik tugas per kategori, halaman Portfolio, import CSV (`st.file_uploader`), edit/hapus tugas.
+Ide pengembangan kalau ada waktu: grafik tugas per kategori, halaman Portfolio, edit/hapus tugas.
 
 ---
 
 ## 8. Catatan
 
-- **Login dengan Chat ID hanya untuk prototipe.** Siapa pun yang tahu Chat ID bisa masuk. Untuk versi sungguhan, ganti dengan login Google (`st.login`).
+- **Login aman:** bot Telegram mengirim kode 6 digit ke pemilik Chat ID (berlaku 5 menit, maksimal 5 kali salah).
 - **Uji coba n8n Cloud berakhir sekitar 30 Des.** Setelah itu bot, pengingat, dan AI web berhenti, kecuali berlangganan atau n8n dipasang sendiri (self-host). Simpan export workflow terbaru di folder `n8n/`.
 - Aturan di `lib/rules.py` sengaja dibuat **sama dengan bot n8n** (rencana hari ini, apresiasi, minggu padat). Kalau aturan di salah satu diubah, ubah juga yang lain.
