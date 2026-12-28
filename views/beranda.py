@@ -2,10 +2,10 @@
 from datetime import timedelta
 from html import escape
 
-import streamlit as st  
+import streamlit as st
 
-from lib import rules, sheets, ui
-from lib.rules import CAT_EMOJI, CATEGORIES
+from lib import n8n, rules, sheets, ui
+from lib.rules import CAT_EMOJI, CATEGORIES, EFFORTS
 
 st.set_page_config(layout="wide")
 
@@ -69,6 +69,51 @@ if sheets.mode() == "demo":
 
 st.title(f"Halo, {st.session_state.get('name', 'kamu')}! 👋")
 st.caption(rules.fmt_day(n))
+
+# --- Catat tugas cepat (dibaca AI, sama seperti halaman Tambah Tugas) ---
+with st.form("quick", border=False):
+    box, send = st.columns([5, 1], vertical_alignment="bottom")
+    text = box.text_input("Catat tugas cepat", placeholder="Misalnya: kuis jarkom senin")
+    sent = send.form_submit_button("🤖 Catat", type="primary", width="stretch")
+
+if sent:
+    st.session_state.pop("quick_draft", None)
+    if not text.strip():
+        st.warning("Tulis tugasnya dulu ya.")
+    else:
+        with st.spinner("AZIRA sedang membaca…"):
+            result = n8n.parse_tasks(text, ui.chat_id())
+        if "error" in result:
+            st.error(result["error"] + " Kamu tetap bisa mencatat lewat **Tambah**.")
+        elif not result["tasks"]:
+            st.info(f"🤔 {result['question'] or 'Tugasnya belum terbaca, coba tulis lebih jelas.'}")
+        else:
+            rows = []
+            for d in result["tasks"]:
+                cat = rules.to_category(d.get("category"))
+                due = str(d.get("due_date") or "").strip()
+                rows.append(ui.new_row(
+                    str(d.get("task", "")), due if rules.parse_date(due) else "",
+                    cat if cat in CATEGORIES else "Kuliah", str(d.get("course") or ""),
+                    d.get("effort") if d.get("effort") in EFFORTS else "medium"))
+            st.session_state["quick_draft"] = rows
+
+# AI bisa salah menebak, jadi pengguna mengecek dulu sebelum disimpan
+if draft := st.session_state.get("quick_draft"):
+    for r in draft:
+        when = rules.fmt_dt(rules.parse_date(r["Due Dates"])) or "tanpa deadline"
+        st.info(f"📝 **{r['Task']}** · {when} · {r['Category']}")
+    yes, no = st.columns(2)
+    if yes.button("💾 Simpan", key="quick_save", width="stretch"):
+        try:
+            sheets.add_tasks(draft)
+            st.session_state.pop("quick_draft")
+            st.rerun()
+        except Exception as e:  # noqa: BLE001
+            st.error(f"⚠️ Gagal menyimpan, coba lagi. ({e})")
+    if no.button("Batal", key="quick_cancel", width="stretch"):
+        st.session_state.pop("quick_draft")
+        st.rerun()
 
 if not tasks:
     st.info("Belum ada tugas. Klik **Tambah** untuk mencatat tugas pertamamu.")
